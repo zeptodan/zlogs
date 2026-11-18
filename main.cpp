@@ -10,6 +10,7 @@
 #include<ctime>
 #include<iomanip>
 #include<cstdint>
+#include<chrono>
 constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
 constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
@@ -118,10 +119,15 @@ int main(){
     std::ifstream file(file_path.data());
     Logs logs;
     std::string row;
+    std::chrono::steady_clock bm_clock;
+    auto start = bm_clock.now();
     while(std::getline(file, row)){
         load_from_row(logs, row);
     }
+    auto end = bm_clock.now();
+    auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     Global_stats stats;
+    start = bm_clock.now();
     for(data_row& row: logs){
         stats.tot_requests++;
         stats.tot_bytes += row.total_bytes;
@@ -141,6 +147,9 @@ int main(){
         stats.latencies.push_back(row.latency);
     }
     std::sort(stats.latencies.begin(), stats.latencies.end());
+    end = bm_clock.now();
+    auto stats_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    start = bm_clock.now();
     std::ofstream out_stream(out_path.data());
     out_stream << "logs aggregation results" << std::endl;
     out_stream << "total requests " << stats.tot_requests << std::endl;
@@ -163,4 +172,9 @@ int main(){
     out_stream << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
     out_stream << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
     out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
+    end = bm_clock.now();
+    auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    std::cout << "load ms: " << load_ms.count() << std::endl;
+    std::cout << "stats ms: " << stats_ms.count() << std::endl;
+    std::cout << "write ms: " << write_ms.count() << std::endl;
 }
