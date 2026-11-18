@@ -1,7 +1,9 @@
 #include<iostream>
+#include<algorithm>
 #include<fstream>
 #include<unordered_map>
 #include<vector>
+#include<cmath>
 #include<array>
 #include<string>
 #include<sstream>
@@ -22,10 +24,15 @@ struct data_row {
     request_type type;
     std::string url;
     int status_code;
-    int total_bytes;
-    int latency;
+    uint64_t total_bytes;
+    uint64_t latency;
 };
-struct ip_endpoints {
+struct ip_endpoints_stats {
+    uint64_t tot_reqs = 0;
+    uint64_t tot_bytes = 0;
+    uint64_t tot_latency = 0;
+};
+struct time_stats {
     uint64_t tot_reqs = 0;
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
@@ -37,7 +44,9 @@ struct Global_stats {
     uint64_t max_latency = 0;
     uint64_t min_latency = UINT64_MAX;
     std::array<uint64_t, TOT_HTTP_CODES> reqs_per_http_code{};
-    std::unordered_map<std::string, ip_endpoints> endpoint_stats{};
+    std::unordered_map<std::string, ip_endpoints_stats> endpoint_stats{};
+    std::unordered_map<uint64_t, time_stats> minute_stats;
+    std::vector<uint64_t> latencies;
 };
 using Logs = std::vector<data_row>;
 void load_from_row(Logs& logs, std::string& row){
@@ -50,10 +59,24 @@ void load_from_row(Logs& logs, std::string& row){
     stream >> std::get_time(&tm, "[%d/%b/%Y:%H:%M:%S ");
     data.timestamp = _mkgmtime(&tm);
     data.timestamp += 3600 * 4;
-    stream >> discard;
+    stream >> discard >> std::ws;
     stream.ignore();
+    std::string request_line;
+    std::getline(stream, request_line, '\"');
+    std::size_t start_index = 0;
+    std::size_t end_index = request_line.find(" ");
+    if (end_index == std::string::npos){
+        return;
+    }
     std::string http_type;
-    stream >> http_type;
+    http_type = request_line.substr(start_index, end_index);
+    start_index = end_index + 1;
+    end_index = request_line.find(" ", end_index + 1);
+    if (end_index == std::string::npos){
+        return;
+    }
+    data.url = request_line.substr(start_index, end_index);
+    // TODO: check http version
     if (http_type.compare("GET")){
         data.type = request_type::GET;
     }
@@ -66,11 +89,22 @@ void load_from_row(Logs& logs, std::string& row){
     else if (http_type.compare("DELETE")){
         data.type = request_type::DELETE;
     }
-    std::string path;
-    stream >> data.url;
-    stream >> discard;
+    else{
+        return;
+    }
+    stream >> std::ws;
     stream >> data.status_code;
-    stream >> data.total_bytes;
+    if (data.status_code >= TOT_HTTP_CODES || data.status_code < 0){
+        return;
+    }
+    stream >> std::ws;
+    if (stream.peek() == '-'){
+        stream >> discard;
+        data.total_bytes = 0;
+    }
+    else{
+        stream >> data.total_bytes;
+    }
     stream >> data.latency;
     logs.push_back(data);
 }
@@ -92,5 +126,32 @@ int main(){
         stats.endpoint_stats[row.name].tot_reqs++;
         stats.endpoint_stats[row.name].tot_bytes += row.total_bytes;
         stats.endpoint_stats[row.name].tot_latency += row.latency;
+        uint64_t minute_bucket = row.timestamp / 60;
+        stats.minute_stats[minute_bucket].tot_reqs++;
+        stats.minute_stats[minute_bucket].tot_bytes += row.total_bytes;
+        stats.minute_stats[minute_bucket].tot_latency += row.latency;
+        stats.latencies.push_back(row.latency);
     }
+    std::sort(stats.latencies.begin(), stats.latencies.end());
+    std::cout << "logs aggregation results" << std::endl;
+    std::cout << "total requests " << stats.tot_requests << std::endl;
+    std::cout << "total bytes " << stats.tot_bytes << std::endl;
+    std::cout << "average latency " << double(stats.tot_latency) / stats.tot_requests << std::endl;
+    std::cout << "max latency " << stats.max_latency << std::endl;
+    std::cout << "min latency " << stats.min_latency << std::endl;
+    for(int i = 0, size = stats.reqs_per_http_code.size(); i < size; i++){
+        if (stats.reqs_per_http_code[i] == 0){
+            continue;
+        }
+        std::cout << "reqs for HTTP code " << i << ":" << stats.reqs_per_http_code[i] << std::endl;
+    }
+    for(const auto& [key, value]: stats.endpoint_stats){
+        std::cout << "reqs for endpoint " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+    }
+    for(const auto& [key, value]: stats.minute_stats){
+        std::cout << "reqs for minute " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+    }
+    std::cout << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
+    std::cout << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
+    std::cout << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
 }
