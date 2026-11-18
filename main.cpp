@@ -11,6 +11,7 @@
 #include<iomanip>
 #include<cstdint>
 constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
+constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
 enum class request_type {
     GET,
@@ -37,13 +38,18 @@ struct time_stats {
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
 };
+struct http_stats {
+    uint64_t tot_reqs = 0;
+    uint64_t tot_bytes = 0;
+    uint64_t tot_latency = 0;
+};
 struct Global_stats {
     uint64_t tot_requests = 0;
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
     uint64_t max_latency = 0;
     uint64_t min_latency = UINT64_MAX;
-    std::array<uint64_t, TOT_HTTP_CODES> reqs_per_http_code{};
+    std::array<http_stats, TOT_HTTP_CODES> reqs_per_http_code{};
     std::unordered_map<std::string, ip_endpoints_stats> endpoint_stats{};
     std::unordered_map<uint64_t, time_stats> minute_stats;
     std::vector<uint64_t> latencies;
@@ -122,7 +128,9 @@ int main(){
         stats.tot_latency += row.latency;
         stats.max_latency = std::max(stats.max_latency, static_cast<uint64_t>(row.latency));
         stats.min_latency = std::min(stats.min_latency, static_cast<uint64_t>(row.latency));
-        stats.reqs_per_http_code[row.status_code]++;
+        stats.reqs_per_http_code[row.status_code].tot_reqs++;
+        stats.reqs_per_http_code[row.status_code].tot_bytes += row.total_bytes;
+        stats.reqs_per_http_code[row.status_code].tot_latency += row.latency;
         stats.endpoint_stats[row.name].tot_reqs++;
         stats.endpoint_stats[row.name].tot_bytes += row.total_bytes;
         stats.endpoint_stats[row.name].tot_latency += row.latency;
@@ -133,25 +141,26 @@ int main(){
         stats.latencies.push_back(row.latency);
     }
     std::sort(stats.latencies.begin(), stats.latencies.end());
-    std::cout << "logs aggregation results" << std::endl;
-    std::cout << "total requests " << stats.tot_requests << std::endl;
-    std::cout << "total bytes " << stats.tot_bytes << std::endl;
-    std::cout << "average latency " << double(stats.tot_latency) / stats.tot_requests << std::endl;
-    std::cout << "max latency " << stats.max_latency << std::endl;
-    std::cout << "min latency " << stats.min_latency << std::endl;
+    std::ofstream out_stream(out_path.data());
+    out_stream << "logs aggregation results" << std::endl;
+    out_stream << "total requests " << stats.tot_requests << std::endl;
+    out_stream << "total bytes " << stats.tot_bytes << std::endl;
+    out_stream << "average latency " << double(stats.tot_latency) / stats.tot_requests << std::endl;
+    out_stream << "max latency " << stats.max_latency << std::endl;
+    out_stream << "min latency " << stats.min_latency << std::endl;
     for(int i = 0, size = stats.reqs_per_http_code.size(); i < size; i++){
-        if (stats.reqs_per_http_code[i] == 0){
+        if (stats.reqs_per_http_code[i].tot_reqs == 0){
             continue;
         }
-        std::cout << "reqs for HTTP code " << i << ":" << stats.reqs_per_http_code[i] << std::endl;
+        out_stream << "reqs for HTTP code " << i << ":" << stats.reqs_per_http_code[i].tot_reqs << std::endl;
     }
     for(const auto& [key, value]: stats.endpoint_stats){
-        std::cout << "reqs for endpoint " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+        out_stream  << "reqs for endpoint " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
     for(const auto& [key, value]: stats.minute_stats){
-        std::cout << "reqs for minute " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+        out_stream << "reqs for minute " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
-    std::cout << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
-    std::cout << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
-    std::cout << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
+    out_stream << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
+    out_stream << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
+    out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
 }
