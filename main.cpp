@@ -11,6 +11,7 @@
 #include<iomanip>
 #include<cstdint>
 #include<chrono>
+#include<filesystem>
 constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
 constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
@@ -120,9 +121,12 @@ int main(){
     Logs logs;
     std::string row;
     std::chrono::steady_clock bm_clock;
+    uint64_t file_size = std::filesystem::file_size(file_path);
+    uint64_t tot_lines = 0;
     auto start = bm_clock.now();
     while(std::getline(file, row)){
         load_from_row(logs, row);
+        tot_lines++;
     }
     auto end = bm_clock.now();
     auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
@@ -174,7 +178,14 @@ int main(){
     out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
     end = bm_clock.now();
     auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    std::cout << "total lines: " << tot_lines << std::endl;
     std::cout << "load ms: " << load_ms.count() << std::endl;
+    std::cout << "GB/s Throughput: " << file_size / (load_ms.count() * 1e9) << std::endl;
+    std::cout << "lines per second: " << tot_lines / double(load_ms.count()) << std::endl;
+    std::cout << "nanoseconds per line: " << (load_ms.count() * 1e9) / tot_lines << std::endl;
     std::cout << "stats ms: " << stats_ms.count() << std::endl;
+    std::cout << "GB/s Throughput: " << file_size / (stats_ms.count() * 1e9) << std::endl;
+    std::cout << "lines per second: " << tot_lines / double(stats_ms.count()) << std::endl;
+    std::cout << "nanoseconds per line: " << (stats_ms.count() * 1e9) / tot_lines << std::endl;
     std::cout << "write ms: " << write_ms.count() << std::endl;
 }
