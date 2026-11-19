@@ -12,6 +12,7 @@
 #include<cstdint>
 #include<chrono>
 #include<filesystem>
+#include<optional>
 constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
 constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
@@ -57,7 +58,7 @@ struct Global_stats {
     std::vector<uint64_t> latencies;
 };
 using Logs = std::vector<data_row>;
-void load_from_row(Logs& logs, std::string& row){
+std::optional<data_row> load_from_row(std::string& row){
     std::istringstream stream(row);
     data_row data;
     stream >> data.name;
@@ -74,14 +75,14 @@ void load_from_row(Logs& logs, std::string& row){
     std::size_t start_index = 0;
     std::size_t end_index = request_line.find(" ");
     if (end_index == std::string::npos){
-        return;
+        return std::nullopt;
     }
     std::string http_type;
     http_type = request_line.substr(start_index, end_index);
     start_index = end_index + 1;
     end_index = request_line.find(" ", end_index + 1);
     if (end_index == std::string::npos){
-        return;
+        return std::nullopt;
     }
     data.url = request_line.substr(start_index, end_index);
     // TODO: check http version
@@ -98,12 +99,12 @@ void load_from_row(Logs& logs, std::string& row){
         data.type = request_type::DELETE;
     }
     else{
-        return;
+        return std::nullopt;
     }
     stream >> std::ws;
     stream >> data.status_code;
     if (data.status_code >= TOT_HTTP_CODES || data.status_code < 0){
-        return;
+        return std::nullopt;
     }
     stream >> std::ws;
     if (stream.peek() == '-'){
@@ -114,25 +115,9 @@ void load_from_row(Logs& logs, std::string& row){
         stream >> data.total_bytes;
     }
     stream >> data.latency;
-    logs.push_back(data);
+    return data;
 }
-int main(){
-    std::ifstream file(file_path.data());
-    Logs logs;
-    std::string row;
-    std::chrono::steady_clock bm_clock;
-    uint64_t file_size = std::filesystem::file_size(file_path);
-    uint64_t tot_lines = 0;
-    auto start = bm_clock.now();
-    while(std::getline(file, row)){
-        load_from_row(logs, row);
-        tot_lines++;
-    }
-    auto end = bm_clock.now();
-    auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    Global_stats stats;
-    start = bm_clock.now();
-    for(data_row& row: logs){
+void process_data(data_row& row, Global_stats& stats){
         stats.tot_requests++;
         stats.tot_bytes += row.total_bytes;
         stats.tot_latency += row.latency;
@@ -149,10 +134,26 @@ int main(){
         stats.minute_stats[minute_bucket].tot_bytes += row.total_bytes;
         stats.minute_stats[minute_bucket].tot_latency += row.latency;
         stats.latencies.push_back(row.latency);
+}
+int main(){
+    std::ifstream file(file_path.data());
+    Logs logs;
+    std::string row;
+    std::chrono::steady_clock bm_clock;
+    uint64_t file_size = std::filesystem::file_size(file_path);
+    uint64_t tot_lines = 0;
+    Global_stats stats;
+    auto start = bm_clock.now();
+    while(std::getline(file, row)){
+        auto data = load_from_row(row);
+        if (data.has_value()){
+            process_data(data.value(), stats);
+        }
+        tot_lines++;
     }
     std::sort(stats.latencies.begin(), stats.latencies.end());
-    end = bm_clock.now();
-    auto stats_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    auto end = bm_clock.now();
+    auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     start = bm_clock.now();
     std::ofstream out_stream(out_path.data());
     out_stream << "logs aggregation results" << std::endl;
@@ -179,13 +180,9 @@ int main(){
     end = bm_clock.now();
     auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     std::cout << "total lines: " << tot_lines << std::endl;
-    std::cout << "load ms: " << load_ms.count() << std::endl;
-    std::cout << "GB/s Throughput: " << file_size / (load_ms.count() * 1e9) << std::endl;
-    std::cout << "lines per second: " << tot_lines / double(load_ms.count()) << std::endl;
-    std::cout << "nanoseconds per line: " << (load_ms.count() * 1e9) / tot_lines << std::endl;
-    std::cout << "stats ms: " << stats_ms.count() << std::endl;
-    std::cout << "GB/s Throughput: " << file_size / (stats_ms.count() * 1e9) << std::endl;
-    std::cout << "lines per second: " << tot_lines / double(stats_ms.count()) << std::endl;
-    std::cout << "nanoseconds per line: " << (stats_ms.count() * 1e9) / tot_lines << std::endl;
+    std::cout << "load ms: " << aggregate_ms.count() << std::endl;
+    std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e9) << std::endl;
+    std::cout << "lines per second: " << tot_lines / double(aggregate_ms.count()) << std::endl;
+    std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e9) / tot_lines << std::endl;
     std::cout << "write ms: " << write_ms.count() << std::endl;
 }
