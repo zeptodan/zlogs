@@ -13,6 +13,8 @@
 #include<chrono>
 #include<filesystem>
 #include<optional>
+#include<limits>
+#include<cstring>
 constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
 constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
@@ -57,18 +59,67 @@ struct Global_stats {
     std::unordered_map<uint64_t, time_stats> minute_stats;
     std::vector<uint64_t> latencies;
 };
-using Logs = std::vector<data_row>;
-std::optional<data_row> load_from_row(std::string& row){
-    std::istringstream stream(row);
+std::optional<data_row> load_row(char* row){
     data_row data;
-    stream >> data.name;
-    std::string discard;
-    stream >> discard >> discard;
+    char buffer[100];
+    sscanf(row, "%99s", buffer);
+    data.name = buffer;
+    row += strcspn(row, "[") + 1;
     std::tm tm;
-    stream >> std::get_time(&tm, "[%d/%b/%Y:%H:%M:%S ");
+    char month[4];
+    sscanf(row, "%d/%3s/%d:%d:%d:%d", &tm.tm_mday, month, &tm.tm_year, &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
+    const char* months[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    for (int i = 0; i < 12; i++){
+        if(strcmp(month,months[i]) == 0){
+            tm.tm_mon = i;
+            break;
+        }
+    }
     data.timestamp = _mkgmtime(&tm);
     data.timestamp += 3600 * 4;
-    stream >> discard >> std::ws;
+    row += strcspn(row, "\"") + 1;
+    sscanf(row,"%99s", buffer);
+    if (strcmp(buffer, "GET") == 0){
+        data.type = request_type::GET;
+    }
+    else if (strcmp(buffer, "POST") == 0){
+        data.type = request_type::POST;
+    }
+    else if (strcmp(buffer, "PUT") == 0){
+        data.type = request_type::PUT;
+    }
+    else if (strcmp(buffer, "DELETE") == 0){
+        data.type = request_type::DELETE;
+    }
+    else{
+        return std::nullopt;
+    }
+    sscanf(row, "%*s%99s", buffer);
+    data.url = buffer;
+    row += strcspn(row, "\"") + 2;
+    sscanf(row, "%d%s%lld", &data.status_code, buffer, &data.latency);
+    if (data.status_code >= 600 || data.status_code < 0){
+        return std::nullopt;
+    }
+    if (buffer[0] == '-'){
+        data.total_bytes = 0;
+    }
+    else{
+        data.total_bytes = atoi(buffer);
+    }
+    return data;
+}
+std::optional<data_row> load_row(std::string& row){
+    data_row data;
+    std::istringstream stream(row);
+    std::string discard;
+    stream >> data.name >> discard >> discard;
+    std::tm tm;
+    stream >> std::get_time(&tm, "[%d/%b/%Y:%H:%M:%S ") >> discard >> std::ws;
+    data.timestamp = _mkgmtime(&tm);
+    data.timestamp += 3600 * 4;
     stream.ignore();
     std::string request_line;
     std::getline(stream, request_line, '\"');
@@ -137,7 +188,6 @@ void process_data(data_row& row, Global_stats& stats){
 }
 int main(){
     std::ifstream file(file_path.data());
-    Logs logs;
     std::string row;
     std::chrono::steady_clock bm_clock;
     uint64_t file_size = std::filesystem::file_size(file_path);
@@ -145,11 +195,11 @@ int main(){
     Global_stats stats;
     auto start = bm_clock.now();
     while(std::getline(file, row)){
-        auto data = load_from_row(row);
+        auto data = load_row(row.data());
         if (data.has_value()){
             process_data(data.value(), stats);
+            tot_lines++;
         }
-        tot_lines++;
     }
     std::sort(stats.latencies.begin(), stats.latencies.end());
     auto end = bm_clock.now();
