@@ -15,14 +15,15 @@
 #include<optional>
 #include<limits>
 #include<cstring>
-constexpr std::string_view file_path("NASA_access_log_Jul95/modified_access_log_Jul95");
+#include<windows.h>
+constexpr std::wstring_view file_path(L"NASA_access_log_Jul95/modified_access_log_Jul95");
 constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
 constexpr int TOT_HTTP_CODES = 600;
 enum class request_type {
     GET,
     POST,
     PUT,
-    DELETE,
+    DEL
 };
 struct data_row {
     std::string name;
@@ -59,7 +60,7 @@ struct Global_stats {
     std::unordered_map<uint64_t, time_stats> minute_stats;
     std::vector<uint64_t> latencies;
 };
-std::optional<data_row> load_row(char* row){
+std::optional<data_row> load_row(const char* row){
     data_row data;
     char buffer[100];
     sscanf(row, "%99s", buffer);
@@ -91,7 +92,7 @@ std::optional<data_row> load_row(char* row){
         data.type = request_type::PUT;
     }
     else if (strcmp(buffer, "DELETE") == 0){
-        data.type = request_type::DELETE;
+        data.type = request_type::DEL;
     }
     else{
         return std::nullopt;
@@ -147,7 +148,7 @@ std::optional<data_row> load_row(std::string& row){
         data.type = request_type::PUT;
     }
     else if (http_type.compare("DELETE")){
-        data.type = request_type::DELETE;
+        data.type = request_type::DEL;
     }
     else{
         return std::nullopt;
@@ -172,8 +173,8 @@ void process_data(data_row& row, Global_stats& stats){
         stats.tot_requests++;
         stats.tot_bytes += row.total_bytes;
         stats.tot_latency += row.latency;
-        stats.max_latency = std::max(stats.max_latency, static_cast<uint64_t>(row.latency));
-        stats.min_latency = std::min(stats.min_latency, static_cast<uint64_t>(row.latency));
+        stats.max_latency = std::max(stats.max_latency, row.latency);
+        stats.min_latency = std::min(stats.min_latency, row.latency);
         stats.reqs_per_http_code[row.status_code].tot_reqs++;
         stats.reqs_per_http_code[row.status_code].tot_bytes += row.total_bytes;
         stats.reqs_per_http_code[row.status_code].tot_latency += row.latency;
@@ -186,25 +187,7 @@ void process_data(data_row& row, Global_stats& stats){
         stats.minute_stats[minute_bucket].tot_latency += row.latency;
         stats.latencies.push_back(row.latency);
 }
-int main(){
-    std::ifstream file(file_path.data(), std::ios::binary);
-    std::string row;
-    std::chrono::steady_clock bm_clock;
-    uint64_t file_size = std::filesystem::file_size(file_path);
-    uint64_t tot_lines = 0;
-    Global_stats stats;
-    auto start = bm_clock.now();
-    while(std::getline(file, row)){
-        auto data = load_row(row.data());
-        if (data.has_value()){
-            process_data(data.value(), stats);
-            tot_lines++;
-        }
-    }
-    std::sort(stats.latencies.begin(), stats.latencies.end());
-    auto end = bm_clock.now();
-    auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    start = bm_clock.now();
+void write_to_file(Global_stats& stats){
     std::ofstream out_stream(out_path.data());
     out_stream << "logs aggregation results" << std::endl;
     out_stream << "total requests " << stats.tot_requests << std::endl;
@@ -227,12 +210,61 @@ int main(){
     out_stream << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
     out_stream << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
     out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
+}
+bool getline_from_map(std::string_view data_view, size_t& cur_pos, const char*& row){
+    size_t pos = data_view.find("\n", cur_pos);
+    if(pos == std::string_view::npos){
+        return false;
+    }
+    row = data_view.data() + pos + 1;
+    cur_pos = pos + 1;
+    return true;
+}
+int main(){
+    std::chrono::steady_clock bm_clock;
+    uint64_t file_size = std::filesystem::file_size(file_path);
+    if (file_size <= 0){
+        std::cout << "file size error" << std::endl;
+        return 1;
+    }
+    Global_stats stats;
+    HANDLE file_handle = CreateFileW(file_path.data(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file_handle == INVALID_HANDLE_VALUE){
+        std::cout << "Invalid handle value error:" << GetLastError() << std::endl;
+        return 1;
+    }
+    //CreateFileMappingW
+    HANDLE file_map_handle = CreateFileMappingW(file_handle, NULL, PAGE_READONLY, 0, 0, NULL);
+    //MapViewOfFile
+    if (file_map_handle == NULL){
+        std::cout << "failed to create mapping error: " << GetLastError() << std::endl;
+        return 1;
+    }
+    const char* file_data = static_cast<const char*>(MapViewOfFile(file_map_handle, FILE_MAP_READ, 0, 0, 0));
+    std::string_view data_view(file_data, file_size);
+    size_t pos = 0;
+    const char* row = data_view.data();
+    auto start = bm_clock.now();
+    do{
+        auto data = load_row(row);
+        if (data.has_value()){
+            process_data(data.value(), stats);
+        }
+    }while(getline_from_map(data_view, pos, row));
+    std::sort(stats.latencies.begin(), stats.latencies.end());
+    auto end = bm_clock.now();
+    auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    start = bm_clock.now();
+    write_to_file(stats);
     end = bm_clock.now();
     auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    std::cout << "total lines: " << tot_lines << std::endl;
+    std::cout << "total lines: " << stats.tot_requests << std::endl;
     std::cout << "load ms: " << aggregate_ms.count() << std::endl;
     std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e6) << std::endl;
-    std::cout << "lines per second: " << (tot_lines * 1e3) / double(aggregate_ms.count()) << std::endl;
-    std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e6) / tot_lines << std::endl;
+    std::cout << "lines per second: " << (stats.tot_requests * 1e3) / double(aggregate_ms.count()) << std::endl;
+    std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e6) / stats.tot_requests << std::endl;
     std::cout << "write ms: " << write_ms.count() << std::endl;
+    UnmapViewOfFile(file_data);
+    CloseHandle(file_map_handle);
+    CloseHandle(file_handle);
 }
