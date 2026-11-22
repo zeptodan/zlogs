@@ -187,7 +187,7 @@ void process_data(data_row& row, Global_stats& stats){
         stats.latencies.push_back(row.latency);
 }
 int main(){
-    std::ifstream file(file_path.data());
+    std::ifstream file(file_path.data(), std::ios::binary);
     std::string row;
     std::chrono::steady_clock bm_clock;
     uint64_t file_size = std::filesystem::file_size(file_path);
@@ -231,8 +231,8 @@ int main(){
     auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     std::cout << "total lines: " << tot_lines << std::endl;
     std::cout << "load ms: " << aggregate_ms.count() << std::endl;
-    std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e9) << std::endl;
-    std::cout << "lines per second: " << tot_lines / double(aggregate_ms.count()) << std::endl;
-    std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e9) / tot_lines << std::endl;
+    std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e6) << std::endl;
+    std::cout << "lines per second: " << (tot_lines * 1e3) / double(aggregate_ms.count()) << std::endl;
+    std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e6) / tot_lines << std::endl;
     std::cout << "write ms: " << write_ms.count() << std::endl;
 }
