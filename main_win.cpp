@@ -3,6 +3,7 @@
 #include"main.hpp"
 class Memory_map::Map_impl {
     private:
+    const char* file_data;
     HANDLE file_handle;
     HANDLE file_map_handle;
     public:
@@ -19,17 +20,22 @@ class Memory_map::Map_impl {
         std::cout << "failed to create mapping error: " << GetLastError() << std::endl;
         return nullptr;
     }
-    return static_cast<const char*>(MapViewOfFile(file_map_handle, FILE_MAP_READ, 0, 0, 0));
+    file_data = static_cast<const char*>(MapViewOfFile(file_map_handle, FILE_MAP_READ, 0, 0, 0));
+    return file_data;
     }
+    
     ~Map_impl(){
+        UnmapViewOfFile(file_data);
         CloseHandle(file_map_handle);
         CloseHandle(file_handle);
     }
 };
-Memory_map::Memory_map() : impl(std::make_unique<Map_impl>()) {}
+Memory_map::Memory_map() : impl(std::make_unique<Map_impl>()), len(std::filesystem::file_size(file_path)) {}
 void Memory_map::map_file(){
-    file_data = impl->win_map();
+    const char* file_data = impl->win_map();
+    data_view = std::string_view(file_data, len);
 }
-Memory_map::~Memory_map(){
-    UnmapViewOfFile(file_data);
+Memory_map::~Memory_map() = default;
+time_t make_time(std::tm& tm){
+    return _mkgmtime(&tm);
 }

@@ -7,11 +7,9 @@
 #include<array>
 #include<string>
 #include<sstream>
-#include<ctime>
 #include<iomanip>
 #include<cstdint>
 #include<chrono>
-#include<filesystem>
 #include<optional>
 #include<limits>
 #include<cstring>
@@ -75,7 +73,7 @@ std::optional<data_row> load_row(const char* row){
             break;
         }
     }
-    data.timestamp = _mkgmtime(&tm);
+    data.timestamp = make_time(tm);
     data.timestamp += 3600 * 4;
     row += strcspn(row, "\"") + 1;
     sscanf(row,"%99s", buffer);
@@ -97,7 +95,7 @@ std::optional<data_row> load_row(const char* row){
     sscanf(row, "%*s%99s", buffer);
     data.url = buffer;
     row += strcspn(row, "\"") + 2;
-    sscanf(row, "%d%s%lld", &data.status_code, buffer, &data.latency);
+    sscanf(row, "%d%s%ld", &data.status_code, buffer, &data.latency);
     if (data.status_code >= 600 || data.status_code < 0){
         return std::nullopt;
     }
@@ -116,7 +114,7 @@ std::optional<data_row> load_row(std::string& row){
     stream >> data.name >> discard >> discard;
     std::tm tm;
     stream >> std::get_time(&tm, "[%d/%b/%Y:%H:%M:%S ") >> discard >> std::ws;
-    data.timestamp = _mkgmtime(&tm);
+    data.timestamp = make_time(tm);
     data.timestamp += 3600 * 4;
     stream.ignore();
     std::string request_line;
@@ -209,7 +207,7 @@ void write_to_file(Global_stats& stats){
     out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
 }
 bool getline_from_map(std::string_view data_view, size_t& cur_pos, const char*& row){
-    size_t pos = data_view.find("\n", cur_pos);
+    size_t pos = data_view.find('\n', cur_pos);
     if(pos == std::string_view::npos){
         return false;
     }
@@ -227,7 +225,7 @@ int main(){
     Global_stats stats;
     Memory_map mem_map;
     mem_map.map_file();
-    std::string_view data_view(mem_map.get_file_data(), file_size);
+    std::string_view data_view = mem_map.get_data_view();
     size_t pos = 0;
     const char* row = data_view.data();
     auto start = bm_clock.now();
