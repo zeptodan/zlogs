@@ -15,10 +15,7 @@
 #include<optional>
 #include<limits>
 #include<cstring>
-#include<windows.h>
-constexpr std::wstring_view file_path(L"NASA_access_log_Jul95/modified_access_log_Jul95");
-constexpr std::string_view out_path("NASA_access_log_Jul95/stats.txt");
-constexpr int TOT_HTTP_CODES = 600;
+#include"main.hpp"
 enum class request_type {
     GET,
     POST,
@@ -228,20 +225,9 @@ int main(){
         return 1;
     }
     Global_stats stats;
-    HANDLE file_handle = CreateFileW(file_path.data(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file_handle == INVALID_HANDLE_VALUE){
-        std::cout << "Invalid handle value error:" << GetLastError() << std::endl;
-        return 1;
-    }
-    //CreateFileMappingW
-    HANDLE file_map_handle = CreateFileMappingW(file_handle, NULL, PAGE_READONLY, 0, 0, NULL);
-    //MapViewOfFile
-    if (file_map_handle == NULL){
-        std::cout << "failed to create mapping error: " << GetLastError() << std::endl;
-        return 1;
-    }
-    const char* file_data = static_cast<const char*>(MapViewOfFile(file_map_handle, FILE_MAP_READ, 0, 0, 0));
-    std::string_view data_view(file_data, file_size);
+    Memory_map mem_map;
+    mem_map.map_file();
+    std::string_view data_view(mem_map.get_file_data(), file_size);
     size_t pos = 0;
     const char* row = data_view.data();
     auto start = bm_clock.now();
@@ -264,7 +250,4 @@ int main(){
     std::cout << "lines per second: " << (stats.tot_requests * 1e3) / double(aggregate_ms.count()) << std::endl;
     std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e6) / stats.tot_requests << std::endl;
     std::cout << "write ms: " << write_ms.count() << std::endl;
-    UnmapViewOfFile(file_data);
-    CloseHandle(file_map_handle);
-    CloseHandle(file_handle);
 }
