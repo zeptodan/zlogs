@@ -2,4 +2,5 @@
 *.exe
 /.vscode
 load_dataset
+perf.data*
 

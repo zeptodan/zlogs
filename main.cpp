@@ -61,7 +61,7 @@ std::optional<data_row> load_row(const char* row){
     sscanf(row, "%99s", buffer);
     data.name = buffer;
     row += strcspn(row, "[") + 1;
-    std::tm tm;
+    std::tm tm{};
     char month[4];
     sscanf(row, "%d/%3s/%d:%d:%d:%d", &tm.tm_mday, month, &tm.tm_year, &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
     const char* months[] = {
@@ -73,6 +73,8 @@ std::optional<data_row> load_row(const char* row){
             break;
         }
     }
+    tm.tm_year -= 1900;
+    tm.tm_isdst = -1;
     data.timestamp = make_time(tm);
     data.timestamp += 3600 * 4;
     row += strcspn(row, "\"") + 1;
@@ -238,7 +240,7 @@ int main(){
         if (data.has_value()){
             process_data(data.value(), stats);
         }
-    }while(getline_from_map(data_view, pos, row));
+    }while(getline_from_map(data_view, pos, row) && stats.tot_requests < 1000);
     std::sort(stats.latencies.begin(), stats.latencies.end());
     auto end = bm_clock.now();
     auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
