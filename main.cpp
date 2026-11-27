@@ -95,7 +95,7 @@ std::optional<data_row> load_row(const char* row){
     sscanf(row, "%*s%99s", buffer);
     data.url = buffer;
     row += strcspn(row, "\"") + 2;
-    sscanf(row, "%d%s%ld", &data.status_code, buffer, &data.latency);
+    sscanf(row, "%d%s%lld", &data.status_code, buffer, &data.latency);
     if (data.status_code >= 600 || data.status_code < 0){
         return std::nullopt;
     }
@@ -229,8 +229,12 @@ int main(){
     size_t pos = 0;
     const char* row = data_view.data();
     auto start = bm_clock.now();
+    std::chrono::microseconds dur = std::chrono::microseconds::zero();
     do{
+        auto start_tmp = bm_clock.now();
         auto data = load_row(row);
+        auto end_tmp = bm_clock.now();
+        dur += std::chrono::duration_cast<std::chrono::microseconds>(end_tmp - start_tmp);
         if (data.has_value()){
             process_data(data.value(), stats);
         }
@@ -242,6 +246,7 @@ int main(){
     write_to_file(stats);
     end = bm_clock.now();
     auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+    std::cout << "parsing total time: " << dur.count() << std::endl;
     std::cout << "total lines: " << stats.tot_requests << std::endl;
     std::cout << "load ms: " << aggregate_ms.count() << std::endl;
     std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e6) << std::endl;

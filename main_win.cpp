@@ -30,7 +30,7 @@ class Memory_map::Map_impl {
         CloseHandle(file_handle);
     }
 };
-Memory_map::Memory_map() : impl(std::make_unique<Map_impl>()), len(std::filesystem::file_size(file_path)) {}
+Memory_map::Memory_map() : len(std::filesystem::file_size(file_path)), impl(std::make_unique<Map_impl>()) {}
 void Memory_map::map_file(){
     const char* file_data = impl->win_map();
     data_view = std::string_view(file_data, len);
