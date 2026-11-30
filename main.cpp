@@ -13,6 +13,7 @@
 #include<optional>
 #include<limits>
 #include<cstring>
+#include<charconv>
 #include"main.hpp"
 enum class request_type {
     GET,
@@ -109,61 +110,65 @@ std::optional<data_row> load_row(const char* row){
     }
     return data;
 }
-std::optional<data_row> load_row(std::string& row){
-    data_row data;
-    std::istringstream stream(row);
+std::optional<data_row> load_row(std::string_view row){
+    data_row data{};
     std::string discard;
-    stream >> data.name >> discard >> discard;
-    std::tm tm;
-    stream >> std::get_time(&tm, "[%d/%b/%Y:%H:%M:%S ") >> discard >> std::ws;
+    size_t index = row.find(' ');
+    data.name = row.substr(0, index);
+    index = row.find('[');
+    row.remove_prefix(index + 1);
+    std::tm tm{};
+    std::from_chars(row.data(), row.data() + 2, tm.tm_mday);
+    std::string_view month = row.substr(3,3);
+    std::from_chars(row.data() + 7, row.data() + 11, tm.tm_year);
+    std::from_chars(row.data() + 12, row.data() + 14, tm.tm_hour);
+    std::from_chars(row.data() + 15, row.data() + 17, tm.tm_min);
+    std::from_chars(row.data() + 18, row.data() + 20, tm.tm_sec);
+    const std::string_view months[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    for (int i = 0; i < 12; i++){
+        if(month == months[i]){
+            tm.tm_mon = i;
+            break;
+        }
+    }
+    tm.tm_year -= 1900;
+    tm.tm_isdst = -1;
     data.timestamp = make_time(tm);
     data.timestamp += 3600 * 4;
-    stream.ignore();
-    std::string request_line;
-    std::getline(stream, request_line, '\"');
-    std::size_t start_index = 0;
-    std::size_t end_index = request_line.find(" ");
-    if (end_index == std::string::npos){
-        return std::nullopt;
-    }
-    std::string http_type;
-    http_type = request_line.substr(start_index, end_index);
-    start_index = end_index + 1;
-    end_index = request_line.find(" ", end_index + 1);
-    if (end_index == std::string::npos){
-        return std::nullopt;
-    }
-    data.url = request_line.substr(start_index, end_index);
-    // TODO: check http version
-    if (http_type.compare("GET")){
+    index = row.find('\"');
+    row.remove_prefix(index + 1);
+    index = row.find(' ');
+    std::string_view buffer = row.substr(0, index);
+    if (buffer == "GET"){
         data.type = request_type::GET;
     }
-    else if (http_type.compare("POST")){
+    else if (buffer == "POST"){
         data.type = request_type::POST;
     }
-    else if (http_type.compare("PUT")){
+    else if (buffer == "PUT"){
         data.type = request_type::PUT;
     }
-    else if (http_type.compare("DELETE")){
+    else if (buffer == "DELETE"){
         data.type = request_type::DEL;
     }
     else{
         return std::nullopt;
     }
-    stream >> std::ws;
-    stream >> data.status_code;
-    if (data.status_code >= TOT_HTTP_CODES || data.status_code < 0){
-        return std::nullopt;
-    }
-    stream >> std::ws;
-    if (stream.peek() == '-'){
-        stream >> discard;
-        data.total_bytes = 0;
-    }
-    else{
-        stream >> data.total_bytes;
-    }
-    stream >> data.latency;
+    row.remove_prefix(index + 1);
+    index = row.find(' ');
+    data.url = row.substr(0, index);
+    index = row.find('\"');
+    row.remove_prefix(index + 2);
+    index = row.find(' ');
+    std::from_chars(row.data(), row.data() + index, data.status_code);
+    row.remove_prefix(index + 1);
+    index = row.find(' ');
+    std::from_chars(row.data(), row.data() + index, data.total_bytes);
+    row.remove_prefix(index + 1);
+    index = row.find('\n');
+    std::from_chars(row.data(), row.data() + index, data.latency);
     return data;
 }
 void process_data(data_row& row, Global_stats& stats){
@@ -209,11 +214,11 @@ void write_to_file(Global_stats& stats){
     out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
 }
 bool getline_from_map(std::string_view data_view, size_t& cur_pos, const char*& row){
+    row = data_view.data() + cur_pos;
     size_t pos = data_view.find('\n', cur_pos);
     if(pos == std::string_view::npos){
         return false;
     }
-    row = data_view.data() + pos + 1;
     cur_pos = pos + 1;
     return true;
 }
@@ -229,18 +234,20 @@ int main(){
     mem_map.map_file();
     std::string_view data_view = mem_map.get_data_view();
     size_t pos = 0;
-    const char* row = data_view.data();
+    const char* row = nullptr;
+    std::string_view row_view;
     auto start = bm_clock.now();
     std::chrono::microseconds dur = std::chrono::microseconds::zero();
-    do{
+    while(getline_from_map(data_view, pos, row)){
         auto start_tmp = bm_clock.now();
-        auto data = load_row(row);
+        row_view = std::string_view(row,pos);
+        auto data = load_row(row_view);
         auto end_tmp = bm_clock.now();
         dur += std::chrono::duration_cast<std::chrono::microseconds>(end_tmp - start_tmp);
         if (data.has_value()){
             process_data(data.value(), stats);
         }
-    }while(getline_from_map(data_view, pos, row) && stats.tot_requests < 1000);
+    }
     std::sort(stats.latencies.begin(), stats.latencies.end());
     auto end = bm_clock.now();
     auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
