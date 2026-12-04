@@ -11,9 +11,10 @@
 #include<cstdint>
 #include<chrono>
 #include<optional>
-#include<limits>
 #include<cstring>
 #include<charconv>
+#include<thread>
+#include<functional>
 #include"main.hpp"
 enum class request_type {
     GET,
@@ -34,16 +35,34 @@ struct ip_endpoints_stats {
     uint64_t tot_reqs = 0;
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
+    ip_endpoints_stats& operator+=(const ip_endpoints_stats& stats){
+        tot_reqs += stats.tot_reqs;
+        tot_bytes += stats.tot_bytes;
+        tot_latency += stats.tot_latency;
+        return *this;
+    }
 };
 struct time_stats {
     uint64_t tot_reqs = 0;
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
+    time_stats& operator+=(const time_stats& stats){
+        tot_reqs += stats.tot_reqs;
+        tot_bytes += stats.tot_bytes;
+        tot_latency += stats.tot_latency;
+        return *this;
+    }
 };
 struct http_stats {
     uint64_t tot_reqs = 0;
     uint64_t tot_bytes = 0;
     uint64_t tot_latency = 0;
+    http_stats& operator+=(const http_stats& stats){
+        tot_reqs += stats.tot_reqs;
+        tot_bytes += stats.tot_bytes;
+        tot_latency += stats.tot_latency;
+        return *this;
+    }
 };
 struct Global_stats {
     uint64_t tot_requests = 0;
@@ -55,6 +74,24 @@ struct Global_stats {
     std::unordered_map<std::string, ip_endpoints_stats> endpoint_stats{};
     std::unordered_map<uint64_t, time_stats> minute_stats;
     std::vector<uint64_t> latencies;
+    Global_stats& operator+=(Global_stats& stats){
+        tot_requests += stats.tot_requests;
+        tot_bytes += stats.tot_bytes;
+        tot_latency += stats.tot_latency;
+        max_latency = std::max(max_latency, stats.max_latency);
+        min_latency = std::min(min_latency, stats.min_latency);
+        for(int i = 0; i < TOT_HTTP_CODES; i++){
+            reqs_per_http_code[i] += stats.reqs_per_http_code[i];
+        }
+        for (const auto& [key, value] : stats.endpoint_stats){
+            endpoint_stats[key] += value;
+        }
+        for (const auto& [key, value] : stats.minute_stats){
+            minute_stats[key] += value;
+        }
+        latencies.insert(latencies.end(), std::make_move_iterator(stats.latencies.begin()), std::make_move_iterator(stats.latencies.end()));
+        return *this;
+    }
 };
 std::optional<data_row> load_row(const char* row){
     data_row data;
@@ -222,9 +259,23 @@ bool getline_from_map(std::string_view data_view, size_t& cur_pos, const char*& 
     cur_pos = pos + 1;
     return true;
 }
+void threaded_load(std::string_view data_view,size_t start, size_t end,Global_stats& stats){
+    const char* row = nullptr;
+    std::string_view row_view;
+    if (start != 0){
+        start = data_view.find('\n',start);
+    }
+    while(start <= end && getline_from_map(data_view, start, row)){
+        row_view = std::string_view(row,start);
+        auto data = load_row(row_view);
+        if (data.has_value()){
+            process_data(data.value(), stats);
+        }
+    }
+}
 int main(){
     std::chrono::steady_clock bm_clock;
-    uint64_t file_size = std::filesystem::file_size(file_path);
+    size_t file_size = std::filesystem::file_size(file_path);
     if (file_size <= 0){
         std::cout << "file size error" << std::endl;
         return 1;
@@ -233,33 +284,38 @@ int main(){
     Memory_map mem_map;
     mem_map.map_file();
     std::string_view data_view = mem_map.get_data_view();
-    size_t pos = 0;
-    const char* row = nullptr;
-    std::string_view row_view;
+    int tot_threads = std::thread::hardware_concurrency();
+    if (tot_threads == 0){
+        tot_threads = 2;
+    }
+    std::vector<std::thread> threads;
+    std::vector<Global_stats> thread_stats;
+    threads.reserve(tot_threads);
+    thread_stats.reserve(tot_threads);
+    std::thread thread;
+    size_t thread_size = file_size / tot_threads;
+    for (int i = 0; i < tot_threads - 1; i++){
+        size_t start = thread_size * i;
+        size_t end = thread_size * (i + 1);
+        thread_stats.push_back({});
+        thread = std::thread(threaded_load, data_view, start, end, std::ref(thread_stats[i]));
+        threads.push_back(std::move(thread));
+    }
+    size_t start_pos = thread_size * (tot_threads - 1);
+    size_t end_pos = file_size;
     auto start = bm_clock.now();
-    std::chrono::microseconds dur = std::chrono::microseconds::zero();
-    while(getline_from_map(data_view, pos, row)){
-        auto start_tmp = bm_clock.now();
-        row_view = std::string_view(row,pos);
-        auto data = load_row(row_view);
-        auto end_tmp = bm_clock.now();
-        dur += std::chrono::duration_cast<std::chrono::microseconds>(end_tmp - start_tmp);
-        if (data.has_value()){
-            process_data(data.value(), stats);
-        }
+    threaded_load(data_view, start_pos, end_pos, std::ref(stats));
+    for (unsigned int i = 0; i < threads.size(); i++){
+        threads[i].join();
+        stats += thread_stats[i];
     }
     std::sort(stats.latencies.begin(), stats.latencies.end());
     auto end = bm_clock.now();
     auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    start = bm_clock.now();
     write_to_file(stats);
-    end = bm_clock.now();
-    auto write_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-    std::cout << "parsing total time: " << dur.count() << std::endl;
     std::cout << "total lines: " << stats.tot_requests << std::endl;
     std::cout << "load ms: " << aggregate_ms.count() << std::endl;
     std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e6) << std::endl;
     std::cout << "lines per second: " << (stats.tot_requests * 1e3) / double(aggregate_ms.count()) << std::endl;
     std::cout << "nanoseconds per line: " << (aggregate_ms.count() * 1e6) / stats.tot_requests << std::endl;
-    std::cout << "write ms: " << write_ms.count() << std::endl;
 }
