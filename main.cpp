@@ -273,7 +273,7 @@ void threaded_load(std::string_view data_view,size_t start, size_t end,Global_st
         }
     }
 }
-int main(){
+int main(int argc, char* argv[]){
     std::chrono::steady_clock bm_clock;
     size_t file_size = std::filesystem::file_size(file_path);
     if (file_size <= 0){
@@ -288,10 +288,13 @@ int main(){
     if (tot_threads == 0){
         tot_threads = 2;
     }
+    if (argc != 2 || strcmp(argv[1], "threaded") != 0){
+        tot_threads = 1;
+    }
     std::vector<std::thread> threads;
     std::vector<Global_stats> thread_stats;
-    threads.reserve(tot_threads);
-    thread_stats.reserve(tot_threads);
+    threads.reserve(tot_threads - 1);
+    thread_stats.reserve(tot_threads - 1);
     std::thread thread;
     size_t thread_size = file_size / tot_threads;
     for (int i = 0; i < tot_threads - 1; i++){
@@ -313,6 +316,7 @@ int main(){
     auto end = bm_clock.now();
     auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     write_to_file(stats);
+    std::cout << "total threads: " << tot_threads << std::endl;
     std::cout << "total lines: " << stats.tot_requests << std::endl;
     std::cout << "load ms: " << aggregate_ms.count() << std::endl;
     std::cout << "GB/s Throughput: " << file_size / (aggregate_ms.count() * 1e6) << std::endl;
