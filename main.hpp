@@ -21,4 +21,3 @@ class Memory_map {
         return data_view;
     }
 };
-time_t make_time(std::tm&);

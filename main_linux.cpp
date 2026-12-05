@@ -32,6 +32,3 @@ void Memory_map::map_file(){
 Memory_map::~Memory_map(){
     impl->linux_unmap(len);
 }
-time_t make_time(std::tm& tm){
-    return mktime(&tm);
-}

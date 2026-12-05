@@ -36,6 +36,3 @@ void Memory_map::map_file(){
     data_view = std::string_view(file_data, len);
 }
 Memory_map::~Memory_map() = default;
-time_t make_time(std::tm& tm){
-    return _mkgmtime(&tm);
-}
