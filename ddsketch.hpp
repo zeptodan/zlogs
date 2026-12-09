@@ -6,5 +6,6 @@ class DDsketch{
     std::vector<int> buckets;
     DDsketch(float alpha = 0.01);
     void insert(int value);
+    double get_percentile(float percentile);
     private:
 };
