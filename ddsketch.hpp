@@ -7,5 +7,6 @@ class DDsketch{
     DDsketch(float alpha = 0.01);
     void insert(int value);
     double get_percentile(float percentile);
+    DDsketch& operator+=(DDsketch& sketch);
     private:
 };

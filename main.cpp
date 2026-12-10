@@ -16,6 +16,7 @@
 #include<thread>
 #include<functional>
 #include"main.hpp"
+#include"ddsketch.hpp"
 enum class request_type {
     GET,
     POST,
@@ -70,16 +71,17 @@ struct Global_stats {
     uint64_t tot_latency = 0;
     uint64_t max_latency = 0;
     uint64_t min_latency = UINT64_MAX;
+    DDsketch sketch{};
     std::array<http_stats, TOT_HTTP_CODES> reqs_per_http_code{};
     std::unordered_map<std::string, ip_endpoints_stats> endpoint_stats{};
     std::unordered_map<uint64_t, time_stats> minute_stats;
-    std::vector<uint64_t> latencies;
     Global_stats& operator+=(Global_stats& stats){
         tot_requests += stats.tot_requests;
         tot_bytes += stats.tot_bytes;
         tot_latency += stats.tot_latency;
         max_latency = std::max(max_latency, stats.max_latency);
         min_latency = std::min(min_latency, stats.min_latency);
+        sketch += stats.sketch;
         for(int i = 0; i < TOT_HTTP_CODES; i++){
             reqs_per_http_code[i] += stats.reqs_per_http_code[i];
         }
@@ -89,7 +91,6 @@ struct Global_stats {
         for (const auto& [key, value] : stats.minute_stats){
             minute_stats[key] += value;
         }
-        latencies.insert(latencies.end(), std::make_move_iterator(stats.latencies.begin()), std::make_move_iterator(stats.latencies.end()));
         return *this;
     }
 };
@@ -213,7 +214,13 @@ std::optional<data_row> load_row(std::string_view row){
     row.remove_prefix(index + 1);
     index = row.find(' ');
     data.url = row.substr(0, index);
+    row.remove_prefix(index + 1);
     index = row.find('\"');
+    index = std::max(index, 8ULL);
+    std::string_view http = row.substr(index - 8, 8);
+    if (http != "HTTP/1.0"){
+        return std::nullopt;
+    }
     row.remove_prefix(index + 2);
     index = row.find(' ');
     std::from_chars(row.data(), row.data() + index, data.status_code);
@@ -241,7 +248,7 @@ void process_data(data_row& row, Global_stats& stats){
         stats.minute_stats[minute_bucket].tot_reqs++;
         stats.minute_stats[minute_bucket].tot_bytes += row.total_bytes;
         stats.minute_stats[minute_bucket].tot_latency += row.latency;
-        stats.latencies.push_back(row.latency);
+        stats.sketch.insert(row.latency);
 }
 void write_to_file(Global_stats& stats){
     std::ofstream out_stream(out_path.data());
@@ -263,9 +270,9 @@ void write_to_file(Global_stats& stats){
     for(const auto& [key, value]: stats.minute_stats){
         out_stream << "reqs for minute " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
-    out_stream << "p50 latency " << stats.latencies[std::round(stats.latencies.size() * 0.5)] << std::endl;
-    out_stream << "p95 latency " << stats.latencies[std::round(stats.latencies.size() * 0.95)] << std::endl;
-    out_stream << "p99 latency " << stats.latencies[std::round(stats.latencies.size() * 0.99)] << std::endl;
+    out_stream << "p50 latency " << stats.sketch.get_percentile(0.5) << std::endl;
+    out_stream << "p95 latency " << stats.sketch.get_percentile(0.95) << std::endl;
+    out_stream << "p99 latency " << stats.sketch.get_percentile(0.99) << std::endl;
 }
 bool getline_from_map(std::string_view data_view, size_t& cur_pos, const char*& row){
     row = data_view.data() + cur_pos;
@@ -329,7 +336,6 @@ int main(int argc, char* argv[]){
         threads[i].join();
         stats += thread_stats[i];
     }
-    std::sort(stats.latencies.begin(), stats.latencies.end());
     auto end = bm_clock.now();
     auto aggregate_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     write_to_file(stats);
