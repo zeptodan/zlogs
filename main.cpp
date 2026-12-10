@@ -258,17 +258,22 @@ void write_to_file(Global_stats& stats){
     out_stream << "average latency " << double(stats.tot_latency) / stats.tot_requests << std::endl;
     out_stream << "max latency " << stats.max_latency << std::endl;
     out_stream << "min latency " << stats.min_latency << std::endl;
+    out_stream << "reqs for HTTP codes" << std::endl;
     for(int i = 0, size = stats.reqs_per_http_code.size(); i < size; i++){
         if (stats.reqs_per_http_code[i].tot_reqs == 0){
             continue;
         }
-        out_stream << "reqs for HTTP code " << i << ":" << stats.reqs_per_http_code[i].tot_reqs << std::endl;
+        out_stream << i << "," << stats.reqs_per_http_code[i].tot_reqs << std::endl;
     }
+    out_stream << "reqs for endpoints" << std::endl;
+    out_stream << "endpoint, total requests, total bytes, average latency" << std::endl;
     for(const auto& [key, value]: stats.endpoint_stats){
-        out_stream  << "reqs for endpoint " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+        out_stream << key << "," << value.tot_reqs << "," << value.tot_bytes << "," << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
+    out_stream << "reqs for minutes" << std::endl;
+    out_stream << "minute, total requests, total bytes, average latency" << std::endl;
     for(const auto& [key, value]: stats.minute_stats){
-        out_stream << "reqs for minute " << key << ": total requests " << value.tot_reqs << " total bytes " << value.tot_bytes << " average latency " << double(value.tot_latency) / value.tot_reqs << std::endl;
+        out_stream << key << "," << value.tot_reqs << "," << value.tot_bytes << "," << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
     out_stream << "p50 latency " << stats.sketch.get_percentile(0.5) << std::endl;
     out_stream << "p95 latency " << stats.sketch.get_percentile(0.95) << std::endl;
