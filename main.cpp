@@ -94,20 +94,30 @@ struct Global_stats {
         return *this;
     }
 };
-bool is_leap(int year){
-    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+namespace Year_cache {
+    std::vector<bool> leap_years;
+}
+inline bool is_leap(int year){
+    size_t index = year - 1970;
+    for(size_t i = Year_cache::leap_years.size(); i <= index; i++){
+        Year_cache::leap_years.push_back((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0));
+    }
+    return Year_cache::leap_years[index];
 }
 time_t make_time(std::tm& tm){
     int year = tm.tm_year + 1900;
     int64_t days = 0;
     for (int y = 1970; y < year; ++y)
-        days += is_leap(y) ? 366 : 365;
+        days += 365 + is_leap(year);
     constexpr int month_days[] = {
         31, 28, 31, 30, 31, 30,
         31, 31, 30, 31, 30, 31
     };
     for (int m = 0; m < tm.tm_mon; ++m)
-        days += (m == 1 && is_leap(year)) ? 29 : month_days[m];
+        days += month_days[m];
+    if (tm.tm_mon > 1){
+        days += is_leap(year);
+    }
     days += tm.tm_mday - 1;
     return days * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
 }
