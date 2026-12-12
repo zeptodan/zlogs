@@ -4,3 +4,5 @@
 load_dataset
 perf.data*
 *.etl*
+optimizations.txt
+*.s

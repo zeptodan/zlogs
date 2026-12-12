@@ -95,28 +95,39 @@ struct Global_stats {
     }
 };
 namespace Year_cache {
-    std::vector<bool> leap_years;
+    std::vector<int> leap_years;
 }
-inline bool is_leap(int year){
+inline int is_leap(int year){
     size_t index = year - 1970;
     for(size_t i = Year_cache::leap_years.size(); i <= index; i++){
-        Year_cache::leap_years.push_back((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0));
+        int prev = i > 0 ? Year_cache::leap_years[i - 1] : 0;
+        Year_cache::leap_years.push_back(((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) + prev);
     }
     return Year_cache::leap_years[index];
 }
 time_t make_time(std::tm& tm){
     int year = tm.tm_year + 1900;
     int64_t days = 0;
-    for (int y = 1970; y < year; ++y)
-        days += 365 + is_leap(year);
+    days += 365 * (year - 1970) + is_leap(year);
     constexpr int month_days[] = {
-        31, 28, 31, 30, 31, 30,
-        31, 31, 30, 31, 30, 31
+        31,  // January
+        59,  // February
+        90,  // March
+        120, // April
+        151, // May
+        181, // June
+        212, // July
+        243, // August
+        273, // September
+        304, // October
+        334, // November
+        365  // December
     };
-    for (int m = 0; m < tm.tm_mon; ++m)
-        days += month_days[m];
-    if (tm.tm_mon > 1){
-        days += is_leap(year);
+    if (tm.tm_mon > 0){
+        days += month_days[tm.tm_mon - 1];
+    }
+    if (tm.tm_mon > 1 && year > 1970){
+        days += is_leap(year) - is_leap(year - 1);
     }
     days += tm.tm_mday - 1;
     return days * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
