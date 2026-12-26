@@ -95,7 +95,7 @@ struct Global_stats {
     }
 };
 namespace Year_cache {
-    std::vector<int> leap_years;
+    thread_local std::vector<int> leap_years;
 }
 inline int is_leap(int year){
     size_t index = year - 1970;
