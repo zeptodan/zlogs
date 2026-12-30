@@ -372,7 +372,7 @@ void threaded_load(std::string_view data_view,size_t start, size_t end,Global_st
     const char* row = nullptr;
     std::string_view row_view;
     if (start != 0){
-        start = data_view.find('\n',start);
+        start = data_view.find('\n',start) + 1;
     }
     while(start <= end && getline_from_map(data_view, start, row)){
         row_view = std::string_view(row,start);
