@@ -31,9 +31,9 @@ double DDsketch::get_percentile(float percentile){
     }
     return (2.0 * std::pow(gamma, i)) /  (gamma + 1.0);
 }
-DDsketch& DDsketch::operator+=(DDsketch& sketch){
+DDsketch& DDsketch::operator+=(const DDsketch& sketch){
     if (buckets.size() < sketch.buckets.size()){
-        buckets.swap(sketch.buckets);
+        buckets.resize(sketch.buckets.size());
     }
     for (size_t i = 0; i < sketch.buckets.size(); i++){
         buckets[i] += sketch.buckets[i];

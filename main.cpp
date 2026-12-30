@@ -65,6 +65,34 @@ struct http_stats {
         return *this;
     }
 };
+struct url_stats {
+    uint64_t tot_reqs = 0;
+    uint64_t tot_bytes = 0;
+    uint64_t tot_errors = 0;
+    url_stats& operator+=(const url_stats& stats){
+        tot_reqs += stats.tot_reqs;
+        tot_bytes += stats.tot_bytes;
+        tot_errors += stats.tot_errors;
+        return *this;
+    }
+    // ddsketch for latency? and bytes?
+    //hyperloglog for unique ips?
+};
+struct Http_error_stats {
+    uint64_t tot_client_reqs = 0;
+    uint64_t tot_server_reqs = 0;
+    DDsketch client_ddsketch{};
+    DDsketch server_ddsketch{};
+    Http_error_stats& operator+=(const Http_error_stats& stats){
+        tot_client_reqs += stats.tot_client_reqs;
+        tot_server_reqs += stats.tot_server_reqs;
+        client_ddsketch += stats.client_ddsketch;
+        server_ddsketch += stats.server_ddsketch;
+        return *this;
+    }
+    //hyperloglog for both
+    //space saving for both
+};
 struct Global_stats {
     uint64_t tot_requests = 0;
     uint64_t tot_bytes = 0;
@@ -72,18 +100,27 @@ struct Global_stats {
     uint64_t max_latency = 0;
     uint64_t min_latency = UINT64_MAX;
     DDsketch sketch{};
-    std::array<http_stats, TOT_HTTP_CODES> reqs_per_http_code{};
+    std::array<http_stats, TOT_HTTP_CODES> http_stats{};
+    Http_error_stats http_error_stats{};
     std::unordered_map<std::string, ip_endpoints_stats> endpoint_stats{};
+    std::unordered_map<std::string, url_stats> url_endpoint_stats{};
     std::unordered_map<uint64_t, time_stats> minute_stats;
-    Global_stats& operator+=(Global_stats& stats){
+    //hyperloglog
+    //space saving
+    //min count
+    Global_stats& operator+=(const Global_stats& stats){
         tot_requests += stats.tot_requests;
         tot_bytes += stats.tot_bytes;
         tot_latency += stats.tot_latency;
         max_latency = std::max(max_latency, stats.max_latency);
         min_latency = std::min(min_latency, stats.min_latency);
         sketch += stats.sketch;
+        http_error_stats += stats.http_error_stats;
         for(int i = 0; i < TOT_HTTP_CODES; i++){
-            reqs_per_http_code[i] += stats.reqs_per_http_code[i];
+            http_stats[i] += stats.http_stats[i];
+        }
+        for (const auto& [key, value] : stats.url_endpoint_stats){
+            url_endpoint_stats[key] += value;
         }
         for (const auto& [key, value] : stats.endpoint_stats){
             endpoint_stats[key] += value;
@@ -259,9 +296,9 @@ void process_data(data_row& row, Global_stats& stats){
         stats.tot_latency += row.latency;
         stats.max_latency = std::max(stats.max_latency, row.latency);
         stats.min_latency = std::min(stats.min_latency, row.latency);
-        stats.reqs_per_http_code[row.status_code].tot_reqs++;
-        stats.reqs_per_http_code[row.status_code].tot_bytes += row.total_bytes;
-        stats.reqs_per_http_code[row.status_code].tot_latency += row.latency;
+        stats.http_stats[row.status_code].tot_reqs++;
+        stats.http_stats[row.status_code].tot_bytes += row.total_bytes;
+        stats.http_stats[row.status_code].tot_latency += row.latency;
         stats.endpoint_stats[row.name].tot_reqs++;
         stats.endpoint_stats[row.name].tot_bytes += row.total_bytes;
         stats.endpoint_stats[row.name].tot_latency += row.latency;
@@ -269,6 +306,18 @@ void process_data(data_row& row, Global_stats& stats){
         stats.minute_stats[minute_bucket].tot_reqs++;
         stats.minute_stats[minute_bucket].tot_bytes += row.total_bytes;
         stats.minute_stats[minute_bucket].tot_latency += row.latency;
+        stats.url_endpoint_stats[row.url].tot_reqs++;
+        stats.url_endpoint_stats[row.url].tot_bytes += row.total_bytes;
+        if (row.status_code >= 400) 
+            stats.url_endpoint_stats[row.url].tot_errors++;
+        if (row.status_code >= 500){
+            stats.http_error_stats.tot_server_reqs++;
+            stats.http_error_stats.server_ddsketch.insert(row.latency);
+        }
+        else if (row.status_code >= 400){
+            stats.http_error_stats.tot_client_reqs++;
+            stats.http_error_stats.client_ddsketch.insert(row.latency);
+        }
         stats.sketch.insert(row.latency);
 }
 void write_to_file(Global_stats& stats){
@@ -280,11 +329,11 @@ void write_to_file(Global_stats& stats){
     out_stream << "max latency " << stats.max_latency << std::endl;
     out_stream << "min latency " << stats.min_latency << std::endl;
     out_stream << "reqs for HTTP codes" << std::endl;
-    for(int i = 0, size = stats.reqs_per_http_code.size(); i < size; i++){
-        if (stats.reqs_per_http_code[i].tot_reqs == 0){
+    for(int i = 0, size = stats.http_stats.size(); i < size; i++){
+        if (stats.http_stats[i].tot_reqs == 0){
             continue;
         }
-        out_stream << i << "," << stats.reqs_per_http_code[i].tot_reqs << std::endl;
+        out_stream << i << "," << stats.http_stats[i].tot_reqs << std::endl;
     }
     out_stream << "reqs for endpoints" << std::endl;
     out_stream << "endpoint, total requests, total bytes, average latency" << std::endl;
@@ -296,6 +345,16 @@ void write_to_file(Global_stats& stats){
     for(const auto& [key, value]: stats.minute_stats){
         out_stream << key << "," << value.tot_reqs << "," << value.tot_bytes << "," << double(value.tot_latency) / value.tot_reqs << std::endl;
     }
+    out_stream << "reqs for urls" << std::endl;
+    out_stream << "url endpoint, total requests, total bytes, total errors" << std::endl;
+    for(const auto& [key, value]: stats.url_endpoint_stats){
+        out_stream << key << "," << value.tot_reqs << "," << value.tot_bytes << "," << value.tot_errors << std::endl;
+    }
+    out_stream << "reqs for errors" << std::endl;
+    out_stream << "total 4xx errors: " << stats.http_error_stats.tot_client_reqs << std::endl;
+    out_stream << "total 5xx errors: " << stats.http_error_stats.tot_server_reqs << std::endl;
+    out_stream << "p50 for 4xx errors: " << stats.http_error_stats.client_ddsketch.get_percentile(0.5) << std::endl;
+    out_stream << "p50 for 5xx errors: " << stats.http_error_stats.server_ddsketch.get_percentile(0.5) << std::endl;
     out_stream << "p50 latency " << stats.sketch.get_percentile(0.5) << std::endl;
     out_stream << "p95 latency " << stats.sketch.get_percentile(0.95) << std::endl;
     out_stream << "p99 latency " << stats.sketch.get_percentile(0.99) << std::endl;
